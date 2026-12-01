@@ -69,6 +69,7 @@
   .abas .n { min-width:24px; padding:1px 8px; border-radius:99px; background:#e4e4df; font-size:.8rem; }
   .abas button[aria-selected=true] .n { background:var(--cor); }
   .acoes { padding:8px 0 0; text-align:right; }
+  .baixar { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0 2px; }
   ul { list-style:none; margin:0; padding:0; }
   li { display:flex; align-items:center; gap:14px; padding:16px 0; border-bottom:1px solid var(--linha); }
   li:last-child { border-bottom:0; }
@@ -129,6 +130,9 @@
     <div class="abas" role="tablist">
       <button role="tab" id="tabPend" aria-selected="true">Pendentes <span class="n" id="nPend">0</span></button>
       <button role="tab" id="tabHist" aria-selected="false">Resolvidos <span class="n" id="nHist">0</span></button>
+    </div>
+    <div class="baixar">
+      <button class="btn small" id="baixarTudo">&#11015; Baixar planilha</button>
     </div>
     <div class="acoes" id="acoesAdmin" hidden>
       <button class="btn small remover" id="limparResolvidos">Remover todos os resolvidos</button>
@@ -333,6 +337,72 @@ function trocarAba(a) {
 }
 $("tabPend").onclick = () => trocarAba("pendente");
 $("tabHist").onclick = () => trocarAba("resolvido");
+
+// ====== PLANILHA (Excel) ======
+function carregarXLSX() {
+  return new Promise((ok, erro) => {
+    if (window.XLSX) return ok();
+    const sc = document.createElement("script");
+    sc.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    sc.onload = ok; sc.onerror = erro; document.head.appendChild(sc);
+  });
+}
+const dia  = d => new Date(d).toLocaleDateString("pt-BR");
+const hora = d => new Date(d).toLocaleTimeString("pt-BR", { hour:"2-digit", minute:"2-digit" });
+const COLS = ["Data do pedido", "Hora", "Produto", "Vendedor", "Situação", "Resolvido em"];
+
+function linhasPlanilha(lista) {
+  return lista.map(i => ({
+    "Data do pedido": dia(i.criado_em), "Hora": hora(i.criado_em),
+    "Produto": i.nome, "Vendedor": i.vendedor,
+    "Situação": i.status === "pendente" ? "Pendente" : "Resolvido",
+    "Resolvido em": i.resolvido_em ? dia(i.resolvido_em) + " " + hora(i.resolvido_em) : ""
+  }));
+}
+
+function abaPlanilha(rows, cabecalho, larguras) {
+  const ws = XLSX.utils.json_to_sheet(rows, { header: cabecalho });
+  ws["!cols"] = larguras.map(w => ({ wch: w }));
+  ws["!autofilter"] = { ref: ws["!ref"] };
+  return ws;
+}
+
+function resumoPorProduto(lista) {
+  const mapa = new Map();
+  for (const i of lista) {
+    const k = norm(i.nome);
+    const r = mapa.get(k) || { nome: i.nome, vezes: 0, ultimo: i.criado_em, pendente: false };
+    r.vezes++;
+    if (new Date(i.criado_em) > new Date(r.ultimo)) { r.ultimo = i.criado_em; r.nome = i.nome; }
+    if (i.status === "pendente") r.pendente = true;
+    mapa.set(k, r);
+  }
+  return [...mapa.values()]
+    .sort((a, b) => b.vezes - a.vezes || new Date(b.ultimo) - new Date(a.ultimo))
+    .map(r => ({
+      "Produto": r.nome, "Vezes que faltou": r.vezes,
+      "Último pedido": dia(r.ultimo) + " " + hora(r.ultimo),
+      "Situação atual": r.pendente ? "Pendente" : "Resolvido"
+    }));
+}
+
+async function baixar() {
+  if (!itens.length) { aviso("Ainda não há produtos cadastrados.", "erro"); return; }
+  const pend = itens.filter(i => i.status === "pendente");
+  const hist = itens.filter(i => i.status === "resolvido");
+  aviso("Gerando planilha...");
+  try { await carregarXLSX(); }
+  catch (e) { aviso("Não foi possível gerar a planilha. Verifique a internet.", "erro"); return; }
+  const wb = XLSX.utils.book_new();
+  const larg = [16, 8, 38, 18, 12, 20];
+  const colsRes = ["Produto", "Vezes que faltou", "Último pedido", "Situação atual"];
+  XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(pend), COLS, larg), "Pendentes");
+  XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(hist), COLS, larg), "Resolvidos");
+  XLSX.utils.book_append_sheet(wb, abaPlanilha(resumoPorProduto(itens), colsRes, [38, 18, 20, 16]), "Resumo por produto");
+  XLSX.writeFile(wb, `produtos-em-falta_${new Date().toLocaleDateString("sv-SE")}.xlsx`);
+  aviso("Planilha baixada!", "ok");
+}
+$("baixarTudo").onclick = baixar;
 $("trocar").onclick = pedirNome;
 $("abrirLogin").onclick = () => $("dlg").showModal();
 </script>

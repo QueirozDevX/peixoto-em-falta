@@ -256,7 +256,7 @@ function desenhar() {
       const b = document.createElement("button"); b.className = "btn small"; b.innerHTML = ICO_OK + "<span>Resolvido</span>";
       b.onclick = () => resolver(i, b); botoes.appendChild(b);
     }
-    if (admin) {
+    if (admin || (i.status === "pendente" && i.criado_por === meuId)) {
       const r = document.createElement("button"); r.className = "btn small remover"; r.textContent = "Remover";
       r.onclick = () => remover(i, r); botoes.appendChild(r);
     }
@@ -299,7 +299,7 @@ async function remover(item, btn) {
   if (!confirm(`Remover "${item.nome}" definitivamente?`)) return;
   btn.disabled = true;
   const { data, error } = await db.from("produtos_em_falta").delete().eq("id", item.id).select();
-  if (error || !data.length) { aviso("Não foi possível remover. Veja se o SQL de administrador foi executado.", "erro"); btn.disabled = false; return; }
+  if (error || !data.length) { aviso("Não foi possível remover. Você só pode remover produtos pendentes que você mesmo cadastrou.", "erro"); btn.disabled = false; return; }
   aviso("Produto removido.", "ok"); carregar();
 }
 

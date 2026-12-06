@@ -79,6 +79,11 @@
   .info { font-size:.8rem; color:var(--muted); margin-top:3px; }
   li .botoes { display:flex; flex-direction:column; gap:6px; align-items:flex-end; flex:none; }
   @media (min-width:520px) { li .botoes { flex-direction:row; } }
+  .chip { display:inline-block; margin-top:6px; padding:2px 10px; border-radius:99px; font-size:.78rem; font-weight:600; }
+  .chip.em_compra { background:var(--soft); border:1px solid var(--cor-dark); }
+  .chip.pedido_feito { background:#eaf7ee; color:#17692f; border:1px solid #2fa24f; }
+  select.compra { display:block; margin-top:6px; font:inherit; font-size:.82rem; padding:6px 8px; border:1.5px solid var(--linha); border-radius:8px; background:#fff; color:var(--preto); max-width:100%; }
+  select.compra:focus { outline:none; border-color:var(--cor-dark); }
   li.resolvido .av { background:#e4e4df; color:#8a8a85; }
   li.resolvido .nome { text-decoration:line-through; color:var(--muted); font-weight:500; }
   li.vazio { flex-direction:column; text-align:center; color:var(--muted); padding:32px 0; gap:10px; }
@@ -168,6 +173,7 @@ const SUPABASE_KEY = "sb_publishable_3IAWw3diesD5WLP5CBeqxQ_GIMSz3ka";
 
 const $ = id => document.getElementById(id);
 let db, meuId = null, itens = [], aba = "pendente", vendedor = "", admin = false;
+const ROTULO_COMPRA = { em_compra: "Em compra", pedido_feito: "Pedido feito" };
 const ICO_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const ICO_VAZIO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>';
 
@@ -250,7 +256,22 @@ function desenhar() {
     const nome = document.createElement("div"); nome.className = "nome"; nome.textContent = i.nome;
     const info = document.createElement("div"); info.className = "info";
     info.textContent = `${i.vendedor} · ${fmt(i.criado_em)}` + (i.resolvido_em ? ` · Resolvido em ${fmt(i.resolvido_em)}` : "");
-    corpo.append(nome, info); li.append(av, corpo);
+    corpo.append(nome, info);
+    if (i.status === "pendente") {
+      if (admin) {
+        const sel = document.createElement("select"); sel.className = "compra"; sel.setAttribute("aria-label", "Status da compra");
+        [["", "Status da compra: nenhum"], ["em_compra", "Em compra"], ["pedido_feito", "Pedido feito"]].forEach(([v, t]) => {
+          const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o);
+        });
+        sel.value = i.situacao_compra || "";
+        sel.onchange = () => mudarCompra(i, sel);
+        corpo.appendChild(sel);
+      } else if (i.situacao_compra) {
+        const c = document.createElement("span"); c.className = "chip " + i.situacao_compra;
+        c.textContent = ROTULO_COMPRA[i.situacao_compra] || ""; corpo.appendChild(c);
+      }
+    }
+    li.append(av, corpo);
     const botoes = document.createElement("div"); botoes.className = "botoes";
     if (i.status === "pendente" && (admin || i.criado_por === meuId)) {
       const b = document.createElement("button"); b.className = "btn small"; b.innerHTML = ICO_OK + "<span>Resolvido</span>";
@@ -292,6 +313,14 @@ async function resolver(item, btn) {
   const { error } = await db.from("produtos_em_falta")
     .update({ status: "resolvido", resolvido_em: new Date().toISOString() }).eq("id", item.id);
   if (error) { aviso("Erro ao marcar como resolvido.", "erro"); btn.disabled = false; return; }
+  carregar();
+}
+
+async function mudarCompra(item, sel) {
+  const valor = sel.value || null;
+  sel.disabled = true;
+  const { data, error } = await db.from("produtos_em_falta").update({ situacao_compra: valor }).eq("id", item.id).select();
+  if (error || !data.length) { aviso("Não foi possível alterar o status. Veja se o SQL do status da compra foi executado.", "erro"); }
   carregar();
 }
 
@@ -349,13 +378,14 @@ function carregarXLSX() {
 }
 const dia  = d => new Date(d).toLocaleDateString("pt-BR");
 const hora = d => new Date(d).toLocaleTimeString("pt-BR", { hour:"2-digit", minute:"2-digit" });
-const COLS = ["Data do pedido", "Hora", "Produto", "Vendedor", "Situação", "Resolvido em"];
+const COLS = ["Data do pedido", "Hora", "Produto", "Vendedor", "Situação", "Status da compra", "Resolvido em"];
 
 function linhasPlanilha(lista) {
   return lista.map(i => ({
     "Data do pedido": dia(i.criado_em), "Hora": hora(i.criado_em),
     "Produto": i.nome, "Vendedor": i.vendedor,
     "Situação": i.status === "pendente" ? "Pendente" : "Resolvido",
+    "Status da compra": i.status === "pendente" ? (ROTULO_COMPRA[i.situacao_compra] || "") : "",
     "Resolvido em": i.resolvido_em ? dia(i.resolvido_em) + " " + hora(i.resolvido_em) : ""
   }));
 }
@@ -394,7 +424,7 @@ async function baixar() {
   try { await carregarXLSX(); }
   catch (e) { aviso("Não foi possível gerar a planilha. Verifique a internet.", "erro"); return; }
   const wb = XLSX.utils.book_new();
-  const larg = [16, 8, 38, 18, 12, 20];
+  const larg = [16, 8, 38, 18, 12, 18, 20];
   const colsRes = ["Produto", "Vezes que faltou", "Último pedido", "Situação atual"];
   XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(pend), COLS, larg), "Pendentes");
   XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(hist), COLS, larg), "Resolvidos");

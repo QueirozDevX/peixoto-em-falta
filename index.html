@@ -16,6 +16,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   :root { --cor:#ffc400; --cor-dark:#e6b000; --laranja:#f08a00; --verde:#2fa24f; --preto:#161616; --cinza:#f4f4f1; --linha:#ececea; --muted:#6c6c68; --soft:#fff7d6; --sombra:0 6px 22px rgba(22,22,22,.08); }
+  [hidden] { display:none !important; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html { scroll-behavior:smooth; }
   body { margin:0; background:#fafaf8; color:var(--preto); font:16px/1.45 "Poppins",system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; -webkit-font-smoothing:antialiased; padding-bottom:96px; }
@@ -146,7 +147,7 @@
   <section class="card lista">
     <div class="lista-topo">
       <h2>Lista da equipe</h2>
-      <button class="btn small remover" id="baixarTudo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/></svg>Baixar planilha</button>
+      <button class="btn small remover" id="baixarTudo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/></svg>Baixar planilha</button>
     </div>
     <div class="abas" role="tablist">
       <button role="tab" id="tabPend" aria-selected="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg><span>Pendentes <span class="n" id="nPend">0</span></span></button>
@@ -233,6 +234,7 @@ async function iniciar() {
 function definirSessao(session) {
   meuId = session.user.id;
   admin = !session.user.is_anonymous;
+  $("baixarTudo").hidden = !admin;
   $("areaAdmin").innerHTML = admin
     ? '<span class="badge">Administrador</span> <button type="button" class="link" id="sair">Sair</button>'
     : '<button type="button" class="link" id="abrirLogin">Administrador</button>';
@@ -381,7 +383,7 @@ async function sairAdmin() {
 }
 
 
-// ====== PLANILHA (Excel) ======
+// ====== PLANILHA (Excel) - só o administrador ======
 function carregarXLSX() {
   return new Promise((ok, erro) => {
     if (window.XLSX) return ok();
@@ -395,24 +397,21 @@ const hora = d => new Date(d).toLocaleTimeString("pt-BR", { hour:"2-digit", minu
 const dh   = d => d ? dia(d) + " " + hora(d) : "";
 const COLS = ["Data do pedido", "Hora", "Produto", "Vendedor", "Situação", "Status da compra", "Confirmado em", "Chegou em"];
 const SITUACAO = { pendente: "Pendente", confirmado: "Confirmado", resolvido: "Chegou ao estoque" };
+const ORDEM = { pendente: 0, confirmado: 1, resolvido: 2 };
 
-function linhasPlanilha(lista) {
-  return lista.map(i => ({
-    "Data do pedido": dia(i.criado_em), "Hora": hora(i.criado_em),
-    "Produto": i.nome, "Vendedor": i.vendedor,
-    "Situação": SITUACAO[i.status] || i.status,
-    "Status da compra": i.status === "pendente" ? "" : (ROTULO_COMPRA[i.situacao_compra] || (i.status === "confirmado" ? "Aguardando compra" : "")),
-    "Confirmado em": dh(i.confirmado_em), "Chegou em": dh(i.resolvido_em)
-  }));
+function statusCompra(i) {
+  if (i.status === "pendente") return "";
+  return ROTULO_COMPRA[i.situacao_compra] || (i.status === "confirmado" ? "Aguardando compra" : "");
 }
-
-function abaPlanilha(rows, cabecalho, larguras) {
-  const ws = XLSX.utils.json_to_sheet(rows, { header: cabecalho });
+function linhaItem(i) {
+  return [dia(i.criado_em), hora(i.criado_em), i.nome, i.vendedor, SITUACAO[i.status] || i.status, statusCompra(i), dh(i.confirmado_em), dh(i.resolvido_em)];
+}
+function abaPlanilha(cabecalho, linhas, larguras) {
+  const ws = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
   ws["!cols"] = larguras.map(w => ({ wch: w }));
   ws["!autofilter"] = { ref: ws["!ref"] };
   return ws;
 }
-
 function resumoPorProduto(lista) {
   const mapa = new Map();
   for (const i of lista) {
@@ -425,28 +424,24 @@ function resumoPorProduto(lista) {
   }
   return [...mapa.values()]
     .sort((a, b) => b.vezes - a.vezes || new Date(b.ultimo) - new Date(a.ultimo))
-    .map(r => ({
-      "Produto": r.nome, "Vezes que faltou": r.vezes,
-      "Último pedido": dh(r.ultimo),
-      "Situação atual": r.ativo ? "Em falta" : "Chegou ao estoque"
-    }));
+    .map(r => [r.nome, r.vezes, dh(r.ultimo), r.ativo ? "Em falta" : "Chegou ao estoque"]);
 }
 
 async function baixar() {
+  if (!admin) { aviso("Somente o administrador pode baixar a planilha.", "erro"); return; }
   if (!itens.length) { aviso("Ainda não há produtos cadastrados.", "erro"); return; }
   aviso("Gerando planilha...");
   try { await carregarXLSX(); }
   catch (e) { aviso("Não foi possível gerar a planilha. Verifique a internet.", "erro"); return; }
-  const wb = XLSX.utils.book_new();
-  const larg = [16, 8, 38, 18, 18, 20, 18, 18];
-  const colsRes = ["Produto", "Vezes que faltou", "Último pedido", "Situação atual"];
-  const por = st => itens.filter(i => i.status === st);
-  XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(por("pendente")), COLS, larg), "Pendentes");
-  XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(por("confirmado")), COLS, larg), "Confirmados");
-  XLSX.utils.book_append_sheet(wb, abaPlanilha(linhasPlanilha(por("resolvido")), COLS, larg), "Chegaram ao estoque");
-  XLSX.utils.book_append_sheet(wb, abaPlanilha(resumoPorProduto(itens), colsRes, [38, 18, 20, 18]), "Resumo por produto");
-  XLSX.writeFile(wb, `produtos-em-falta_${new Date().toLocaleDateString("sv-SE")}.xlsx`);
-  aviso("Planilha baixada!", "ok");
+  try {
+    const todos = [...itens].sort((a, b) =>
+      (ORDEM[a.status] - ORDEM[b.status]) || (new Date(b.criado_em) - new Date(a.criado_em)));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, abaPlanilha(COLS, todos.map(linhaItem), [16, 8, 38, 18, 18, 20, 18, 18]), "Lista completa");
+    XLSX.utils.book_append_sheet(wb, abaPlanilha(["Produto", "Vezes que faltou", "Último pedido", "Situação atual"], resumoPorProduto(itens), [38, 18, 20, 18]), "Resumo por produto");
+    XLSX.writeFile(wb, `produtos-em-falta_${new Date().toLocaleDateString("sv-SE")}.xlsx`);
+    aviso(`Planilha baixada com ${todos.length} produtos!`, "ok");
+  } catch (e) { aviso("Erro ao gerar a planilha. Tente de novo.", "erro"); }
 }
 $("baixarTudo").onclick = baixar;
 function trocarAba(a) {

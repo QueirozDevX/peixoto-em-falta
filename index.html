@@ -366,7 +366,7 @@ async function confirmar(item, btn) {
 
 async function mudarCompra(item, sel) {
   const v = sel.value;
-  if (v === "chegou" && !confirm(`Marcar "${item.nome}" como chegou ao estoque? Ele sai da lista e fica só no histórico (planilha).`)) {
+  if (v === "chegou" && !confirm(`Marcar "${item.nome}" como chegou ao estoque? Ele vai para a lista dos que já chegaram (aba Chegaram).`)) {
     sel.value = item.situacao_compra || ""; return;
   }
   sel.disabled = true;

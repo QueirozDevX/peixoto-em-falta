@@ -89,7 +89,9 @@
   .abas button[aria-selected=true] .n { background:var(--cor); }
   @media (max-width:640px) {
     .abas { position:fixed; left:0; right:0; bottom:0; z-index:20; margin:0; padding:8px 14px calc(8px + env(safe-area-inset-bottom)); gap:10px; background:rgba(255,255,255,.96); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); border-top:1px solid var(--linha); border-radius:22px 22px 0 0; box-shadow:0 -8px 24px rgba(0,0,0,.08); }
-    .abas button { flex-direction:column; gap:2px; font-size:.76rem; padding:8px 6px; }
+    .abas { gap:6px; }
+    .abas button { flex-direction:column; gap:2px; font-size:.74rem; padding:8px 2px; }
+    .abas .n { padding:1px 6px; margin-left:2px; }
     .abas button[aria-selected=true] { background:var(--cor); box-shadow:none; }
     .abas button[aria-selected=true] .n { background:var(--preto); color:var(--cor); }
   }
@@ -97,6 +99,7 @@
   ul { list-style:none; margin:0; padding:0; }
   li { display:flex; align-items:center; gap:12px; padding:14px; margin-bottom:10px; background:#fff; border:1px solid var(--linha); border-left:6px solid var(--cor); border-radius:16px; box-shadow:0 2px 10px rgba(0,0,0,.04); }
   li.conf { border-left-color:#b9b9b3; }
+  li.che { border-left-color:var(--verde); }
   li.conf.em_compra { border-left-color:var(--laranja); }
   li.conf.pedido_feito { border-left-color:var(--verde); }
   .av { flex:none; width:42px; height:42px; border-radius:50%; background:var(--preto); color:var(--cor); display:grid; place-items:center; font-weight:700; font-size:1.02rem; }
@@ -167,6 +170,8 @@
     <div class="abas" role="tablist">
       <button role="tab" id="tabPend" aria-selected="true"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12h6M9 16h4"/></svg><span>Pendentes <span class="n" id="nPend">0</span></span></button>
       <button role="tab" id="tabConf" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg><span>Confirmados <span class="n" id="nConf">0</span></span></button>
+      <button role="tab" id="tabChe" aria-selected="false"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg><span>Chegaram <span class="n" id="nChe">0</span></span></button>
+    
     </div>
     <div class="acoes" id="acoesAdmin" hidden>
       <button class="btn small remover" id="limparResolvidos">Apagar histórico dos que já chegaram</button>
@@ -266,7 +271,8 @@ async function carregar() {
 function criarItem(i) {
   const li = document.createElement("li");
   const confirmado = i.status === "confirmado";
-  li.className = confirmado ? "conf " + (i.situacao_compra || "aguardando") : "pend";
+  const chegou = i.status === "resolvido";
+  li.className = chegou ? "che" : confirmado ? "conf " + (i.situacao_compra || "aguardando") : "pend";
   const av = document.createElement("div"); av.className = "av";
   av.textContent = (i.vendedor || "?").trim().charAt(0).toUpperCase();
   const corpo = document.createElement("div"); corpo.className = "corpo";
@@ -274,7 +280,10 @@ function criarItem(i) {
   const info = document.createElement("div"); info.className = "info";
   info.textContent = `${i.vendedor} · ${fmt(i.criado_em)}` + (confirmado && i.confirmado_em ? ` · Confirmado em ${fmt(i.confirmado_em)}` : "");
   corpo.append(nome, info);
-  if (confirmado) {
+  if (chegou) {
+    const c = document.createElement("span"); c.className = "chip pedido_feito";
+    c.textContent = "✓ Chegou em " + new Date(i.resolvido_em || i.criado_em).toLocaleString("pt-BR", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }).replace(", ", " às "); corpo.appendChild(c);
+  } else if (confirmado) {
     if (admin) {
       const sel = document.createElement("select"); sel.className = "compra"; sel.setAttribute("aria-label", "Status da compra");
       [["", "Status da compra: aguardando"], ["em_compra", "Em compra"], ["pedido_feito", "Pedido feito"], ["chegou", "Chegou ao estoque"]].forEach(([v, t]) => {
@@ -292,11 +301,11 @@ function criarItem(i) {
   li.append(av, corpo);
   const botoes = document.createElement("div"); botoes.className = "botoes";
   const meu = i.criado_por === meuId;
-  if (!confirmado && (admin || meu)) {
+  if (i.status === "pendente" && (admin || meu)) {
     const b = document.createElement("button"); b.className = "btn small"; b.innerHTML = ICO_OK + "<span>Confirmar</span>";
     b.onclick = () => confirmar(i, b); botoes.appendChild(b);
   }
-  if (admin || (!confirmado && meu)) {
+  if (admin || (i.status === "pendente" && meu)) {
     const r = document.createElement("button"); r.className = "btn small remover"; r.textContent = "Remover";
     r.onclick = () => remover(i, r); botoes.appendChild(r);
   }
@@ -308,15 +317,19 @@ function desenhar() {
   const pend = itens.filter(i => i.status === "pendente");
   const conf = itens.filter(i => i.status === "confirmado");
   const hist = itens.filter(i => i.status === "resolvido");
-  $("nPend").textContent = pend.length; $("nConf").textContent = conf.length;
-  $("acoesAdmin").hidden = !(admin && hist.length > 0);
+  const limite = Date.now() - 30 * 24 * 3600 * 1000;
+  const quando = i => new Date(i.resolvido_em || i.criado_em);
+  const che = hist.filter(i => quando(i).getTime() >= limite).sort((x, y) => quando(y) - quando(x));
+  $("nPend").textContent = pend.length; $("nConf").textContent = conf.length; $("nChe").textContent = che.length;
+  $("acoesAdmin").hidden = !(admin && aba === "resolvido" && hist.length > 0);
   const ul = $("lista"); ul.innerHTML = "";
-  const mostrar = aba === "pendente" ? pend : conf;
+  const mostrar = aba === "pendente" ? pend : aba === "confirmado" ? conf : che;
   if (!mostrar.length) {
     const v = document.createElement("li"); v.className = "vazio";
-    const t = document.createElement("span");
-    t.textContent = aba === "pendente" ? "Tudo certo por aqui! Nenhum produto pendente." : "Nenhum produto confirmado ainda.";
     v.innerHTML = ICO_VAZIO;
+    const t = document.createElement("span");
+    t.textContent = aba === "pendente" ? "Tudo certo por aqui! Nenhum produto pendente."
+      : aba === "confirmado" ? "Nenhum produto confirmado ainda." : "Nenhum produto chegou nos últimos 30 dias.";
     v.appendChild(t); ul.appendChild(v); return;
   }
   mostrar.forEach(i => ul.appendChild(criarItem(i)));
@@ -360,6 +373,7 @@ async function mudarCompra(item, sel) {
   const mudanca = v === "chegou" ? { status: "resolvido" } : { situacao_compra: v || null };
   const { data, error } = await db.from("produtos_em_falta").update(mudanca).eq("id", item.id).select();
   if (error || !data.length) { aviso("Não foi possível alterar. Veja se o SQL do fluxo de confirmação foi executado.", "erro"); }
+  else if (v === "chegou") { aviso("Chegou ao estoque! Veja na aba Chegaram.", "ok"); }
   carregar();
 }
 
@@ -373,7 +387,7 @@ async function remover(item, btn) {
 
 $("limparResolvidos").onclick = async () => {
   const n = itens.filter(i => i.status === "resolvido").length;
-  if (!n || !confirm(`Apagar definitivamente o histórico de ${n} produtos que já chegaram ao estoque?`)) return;
+  if (!n || !confirm(`Apagar definitivamente o histórico de ${n} produtos que já chegaram ao estoque (inclusive os mais antigos que 30 dias)?`)) return;
   const { data, error } = await db.from("produtos_em_falta").delete().eq("status", "resolvido").select();
   if (error || !data.length) { aviso("Não foi possível apagar.", "erro"); return; }
   aviso("Histórico apagado.", "ok"); carregar();
@@ -463,10 +477,12 @@ function trocarAba(a) {
   aba = a;
   $("tabPend").setAttribute("aria-selected", a === "pendente");
   $("tabConf").setAttribute("aria-selected", a === "confirmado");
+  $("tabChe").setAttribute("aria-selected", a === "resolvido");
   desenhar();
 }
 $("tabPend").onclick = () => trocarAba("pendente");
 $("tabConf").onclick = () => trocarAba("confirmado");
+$("tabChe").onclick = () => trocarAba("resolvido");
 $("trocar").onclick = pedirNome;
 $("abrirLogin").onclick = () => $("dlg").showModal();
 </script>
